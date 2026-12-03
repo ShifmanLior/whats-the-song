@@ -992,7 +992,7 @@
   function buildPlayer() {
     const holder = document.createElement('div');
     $('playerWrap').appendChild(holder);
-    const vars = { playsinline: 1, rel: 0, modestbranding: 1, controls: 1, disablekb: 1, start: answer.start || 0 };
+    const vars = { playsinline: 1, rel: 0, modestbranding: 1, controls: 1, disablekb: 1, start: Math.floor(answer.start || 0) };   // whole seconds only; startClip seeks to the exact point
     if (/^https?:$/.test(location.protocol)) vars.origin = location.origin;
     playerReady = false;
     const me = player = new YT.Player(holder, {
