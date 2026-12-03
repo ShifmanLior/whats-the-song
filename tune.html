@@ -182,12 +182,19 @@
   const STOP_LEAD = 0.2;
   const REACTION = 0.15;                            // a tap comes a little after the sound is heard
 
-  // today's song first, then the days to come; each song once
-  const order = Array.from({ length: L }, (_, k) => ({ i: (((today - 1 + k) % L) + L) % L, day: today + k }));
+  // only today's song and the days to come, up to the end of the list (songs that were already played are not shown)
+  const first = (((today - 1) % L) + L) % L;
+  const order = Array.from({ length: L - first }, (_, k) => ({ i: first + k, day: today + k }));
+  const N = order.length;
+  const shown = new Set(order.map((o) => SONGS[o.i].id));
   // saved[id] = { s: start point, ok: confirmed, rm: to be removed from the list }
   let saved = {}, video = false, pos = 0;
-  try { const s = JSON.parse(localStorage.getItem(KEY)) || {}; saved = s.songs || {}; video = !!s.video; pos = Math.min(Math.max(s.pos | 0, 0), L - 1); } catch (e) { /* none yet */ }
-  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ songs: saved, video, pos })); } catch (e) { /* private window */ } };
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY)) || {};
+    saved = s.songs || {}; video = !!s.video;
+    pos = Math.max(0, order.findIndex((o) => SONGS[o.i].id === s.at));   // the song you were on, if it is still to come
+  } catch (e) { /* none yet */ }
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ songs: saved, video, at: SONGS[order[pos].i].id })); } catch (e) { /* private window */ } };
   const isOk = (s) => !!(saved[s.id] && saved[s.id].ok && !saved[s.id].rm);
   const isRm = (s) => !!(saved[s.id] && saved[s.id].rm);
 
@@ -203,13 +210,11 @@
 
   function render() {
     const s = song(), o = order[pos], v = valueOf(s), rm = isRm(s);
-    let day = `יום ${o.day} · ${dateOf(o.day)}`;
-    if (o.i + 1 < today) day += ` · היה גם ביום ${o.i + 1}`;
-    $('day').textContent = day;
+    $('day').textContent = `יום ${o.day} · ${dateOf(o.day)}`;
     $('name').textContent = s.title;
     $('artist').textContent = s.artist;
-    // a song of today or of a day gone by keeps its place (players' history), so another song takes it
-    $('state').textContent = rm ? (o.i + 1 <= today ? '✕ יוסר, ושיר אחר ייכנס במקומו' : '✕ יוסר מהרשימה') : isOk(s) ? '✓ אושר' : '';
+    // today's song keeps its place (players are on it), so another song takes it
+    $('state').textContent = rm ? (o.day === today ? '✕ יוסר, ושיר אחר ייכנס במקומו' : '✕ יוסר מהרשימה') : isOk(s) ? '✓ אושר' : '';
     $('state').className = 'state' + (rm ? ' rm' : '');
     $('removeText').textContent = rm ? 'החזרת השיר' : 'הסרת השיר';
     $('reveal').textContent = video ? 'הסתרת הסרטון' : 'הצגת הסרטון';
@@ -218,15 +223,17 @@
     const base = s.start || 0;
     $('was').textContent = Math.abs(v - base) > 0.001 ? `ברשימת השירים עכשיו: ${fmt(base)}` : '';
     $('prev').disabled = pos === 0;
-    const okCount = SONGS.filter(isOk).length, rmCount = SONGS.filter(isRm).length;
-    $('progress').textContent = `${okCount} מתוך ${L} אושרו` + (rmCount ? ` · ${rmCount} להסרה` : '');
+    const mine = SONGS.filter((x) => shown.has(x.id));
+    const okCount = mine.filter(isOk).length, rmCount = mine.filter(isRm).length;
+    $('progress').textContent = `${okCount} מתוך ${N} אושרו` + (rmCount ? ` · ${rmCount} להסרה` : '');
     $('jump').innerHTML = order.map((x, k) => { const t = SONGS[x.i]; return `<option value="${k}"${k === pos ? ' selected' : ''}>יום ${x.day}${isRm(t) ? ' ✕' : isOk(t) ? ' ✓' : ''}</option>`; }).join('');
     renderList();
   }
 
   function renderList() {
-    const rows = SONGS.filter(isOk).map((x) => `${x.id} ${fmt(saved[x.id].s)} · ${x.title}`);
-    const gone = SONGS.filter(isRm).map((x) => `${x.id} · ${x.title}`);
+    const mine = SONGS.filter((x) => shown.has(x.id));
+    const rows = mine.filter(isOk).map((x) => `${x.id} ${fmt(saved[x.id].s)} · ${x.title}`);
+    const gone = mine.filter(isRm).map((x) => `${x.id} · ${x.title}`);
     const parts = [];
     if (rows.length) parts.push(`תו השעה · נקודות התחלה (${rows.length})\n` + rows.join('\n'));
     if (gone.length) parts.push(`להסרה (${gone.length})\n` + gone.join('\n'));
@@ -246,7 +253,7 @@
     const s = song(), e = saved[s.id] || {};
     saved[s.id] = { s: valueOf(s), ok: !!e.ok, rm: !e.rm };   // put back, it is confirmed again if it was
     keep();
-    if (saved[s.id].rm) { toast('סומן להסרה'); if (pos < L - 1) { go(pos + 1); return; } }
+    if (saved[s.id].rm) { toast('סומן להסרה'); if (pos < N - 1) { go(pos + 1); return; } }
     render();
   }
 
@@ -315,7 +322,7 @@
     } else play(0);
   }
 
-  function go(to) { stop(); pos = Math.min(Math.max(to, 0), L - 1); keep(); render(); cue(); }
+  function go(to) { stop(); pos = Math.min(Math.max(to, 0), N - 1); keep(); render(); cue(); }
 
   // ---------- controls ----------
   document.querySelectorAll('.adjust button').forEach((b) => b.addEventListener('click', () => { stop(); setValue(valueOf(song()) + parseFloat(b.dataset.step)); }));
@@ -323,7 +330,7 @@
   $('playTwo').addEventListener('click', () => play(2));
   $('mark').addEventListener('click', mark);
   $('prev').addEventListener('click', () => go(pos - 1));
-  $('next').addEventListener('click', () => { setValue(valueOf(song()), true); if (pos < L - 1) go(pos + 1); else toast('זה היה השיר האחרון'); });
+  $('next').addEventListener('click', () => { setValue(valueOf(song()), true); if (pos < N - 1) go(pos + 1); else toast('זה היה השיר האחרון'); });
   $('jump').addEventListener('change', (e) => go(parseInt(e.target.value, 10)));
   $('reveal').addEventListener('click', () => { video = !video; keep(); render(); });
   $('remove').addEventListener('click', toggleRemove);
