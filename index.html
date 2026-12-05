@@ -868,6 +868,8 @@
 
   // ---------- YouTube player: play only the first N seconds ----------
   let player = null, playerReady = false, clip = null;
+  let played = false;                               // the player has played at least once (one player per page)
+  let seekOnPlay = null;                            // a position to seek to once PLAYING arrives (playFull before any clip)
   const clipsSeen = new Set();                      // the attempts whose clip has already been counted
   // True at the start and after every skip or wrong guess, until the player presses play: the record invites a press.
   let needsPlay = true;
@@ -888,6 +890,10 @@
     b.setAttribute('aria-label', state === 'playing' ? 'עצרו' : 'נגנו את הקטע');
   }
 
+  // The first play only presses play: the video is cued at the whole second before the start point (playerVars.start)
+  // and the clip clock waits for the position to pass the point. Seeking a video that never played starts it from inside
+  // the player, away from the tap, and Safari on iPhone then blocks the sound for good (Umbrella, the first song with a
+  // start point, never played there). Later clips seek first, as before.
   function startClip() {
     if (rec.done) return;
     if (!playerReady) { pending = 'clip'; setPlayState('loading'); return; }   // the player is still loading
@@ -896,8 +902,10 @@
     const len = secsUnlocked();
     const attempt = rec.g.length + 1;
     if (!clipsSeen.has(attempt)) { clipsSeen.add(attempt); track('clip_play', { day: dayNo, attempt }); }
-    clip = { start, len, playing: false, playedAt: 0, lastCt: null, armed: false, fresh: false, wall0: 0, stalledAt: 0, nudgedAt: 0, launched: performance.now() };
-    player.seekTo(start, true);
+    const lead = played ? 0 : start - Math.floor(start);   // seconds the media plays before reaching the start point
+    clip = { start, len, lead, playing: false, playedAt: 0, lastCt: null, armed: false, fresh: false, wall0: 0, stalledAt: 0, nudgedAt: 0, launched: performance.now() };
+    if (played) player.seekTo(start, true);
+    dbg(played ? `play from ${start}` : `first play: no seek, from ${Math.floor(start)} to ${start}`);
     player.playVideo();
     setPlayState('loading');
     $('play').disabled = false;
@@ -926,7 +934,7 @@
 
   function notePlaying(now) {
     if (clip.playing) return;
-    clip.playing = true; clip.playedAt = now;
+    clip.playing = true; clip.playedAt = now; played = true;
     clip.lastCt = player.getCurrentTime();          // may still be the old position until the seek lands
     setPlayState('playing');
     dbg(`PLAYING ${Math.round(now - clip.launched)}ms after click`);
@@ -943,12 +951,14 @@
     if (!clip.armed) {
       const st = player.getPlayerState();           // 1 playing, 2 paused, 3 buffering, 5 cued
       if (now - clip.launched > 12000) {
+        dbg(`no sound after 12s (state ${st})`);
         stopClip();
         showNotice('הנגן לא הצליח להתחיל להשמיע. נסו לרענן את העמוד.');
       } else if (!clip.playing) {
         if (st === 1 && now - clip.launched > 250) {
           notePlaying(now);                         // the PLAYING event was missed
         } else if ((st === 2 || st === 5 || st === -1) && now - clip.launched > 1500 && now - clip.nudgedAt > 1500) {
+          dbg(`nudge: playVideo again (state ${st})`);
           clip.nudgedAt = now; player.playVideo();
         }
       } else {
@@ -958,7 +968,7 @@
           clip.lastCt = ct;
           if (ct > clip.start + 0.02 && ct < clip.start + clip.len + 2) { arm(now, now - (ct - clip.start) * 1000, 'media'); return; }
         }
-        if (now - clip.playedAt > MEDIA_WAIT) arm(now, clip.playedAt, 'event');
+        if (now - clip.playedAt > MEDIA_WAIT + clip.lead * 1000) arm(now, clip.playedAt + clip.lead * 1000, 'event');
       }
       return;
     }
@@ -1006,9 +1016,18 @@
           else if (job === 'full') playFull();
           else setPlayState('idle');
         },
-        onStateChange: (e) => { if (me === player) onPlayerState(e.data); },
+        onStateChange: (e) => {
+          if (me !== player) return;
+          dbg(`state ${e.data}` + (clip ? ` ${Math.round(performance.now() - clip.launched)}ms after click` : ''));
+          if (e.data === 1) {
+            played = true;
+            if (seekOnPlay !== null) { const t = seekOnPlay; seekOnPlay = null; player.seekTo(t, true); }
+          }
+          onPlayerState(e.data);
+        },
         onError: (e) => {
           if (me !== player) return;
+          dbg(`error ${e.data}`);
           pending = null;
           track('player_error', { day: dayNo, code: e.data });
           stopClip();
@@ -1020,7 +1039,9 @@
 
   function playFull() {                             // the whole song, once the game is over
     if (!playerReady) { pending = 'full'; return; }
-    player.seekTo(0, true); player.playVideo();
+    if (played) player.seekTo(0, true);
+    else seekOnPlay = 0;                            // never played: play first and go back to 0 once it does (see startClip)
+    player.playVideo();
   }
 
   function loadYouTube() {
