@@ -293,7 +293,7 @@
   /* YouTube player: kept off-screen while guessing, shown at the end */
   .player-wrap { position: fixed; left: -10000px; top: 0; width: 220px; height: 220px; pointer-events: none; }
   .player-wrap iframe { width: 100%; height: 100%; border: 0; }
-  .player-wrap.revealed {
+  .player-wrap.revealed, .player-wrap.debug-shown {   /* debug-shown: ?debug&show, the player on screen during the game */
     position: static; left: auto;
     width: min(100%, 260px); height: auto; aspect-ratio: 16 / 9;   /* smaller than the card, centred */
     margin: var(--sp-4) auto 0; pointer-events: auto;
@@ -688,13 +688,18 @@
     console.log(msg);
     if (!dbgEl) {
       dbgEl = document.createElement('pre');
-      dbgEl.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99;margin:0;padding:6px 8px;max-height:30vh;overflow:auto;'
+      dbgEl.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99;margin:0;padding:6px 8px;max-height:40vh;overflow:auto;'
         + 'background:#000;color:#0f0;font:11px/1.4 monospace;direction:ltr;text-align:left;white-space:pre-wrap';
       document.body.appendChild(dbgEl);
+      document.body.style.paddingBottom = '42vh';   // the page scrolls clear of the panel
     }
     dbgEl.textContent += msg + '\n';
     dbgEl.scrollTop = dbgEl.scrollHeight;
   }
+  const SHOW_PLAYER = DEBUG && params.has('show');  // ?debug&show: the YouTube player on screen during the game, to see what it shows
+  const sinceOpen = () => Math.round(performance.now());
+  dbg(navigator.userAgent);
+  dbg(`iOS ${IS_IOS}, iOS Safari ${IS_IOS_SAFARI}, START_LAG ${START_LAG}, player ${SHOW_PLAYER ? 'shown' : 'off screen'}`);
   const previewMode = params.has('preview');        // ?preview&day=5 looks at any day, later ones too, and saves nothing
   const dayNumberOf = (d) => Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - EPOCH) / 86400000) + 1;
   const today = dayNumberOf(new Date());
@@ -897,6 +902,7 @@
     const attempt = rec.g.length + 1;
     if (!clipsSeen.has(attempt)) { clipsSeen.add(attempt); track('clip_play', { day: dayNo, attempt }); }
     clip = { start, len, playing: false, playedAt: 0, lastCt: null, armed: false, fresh: false, wall0: 0, stalledAt: 0, nudgedAt: 0, launched: performance.now() };
+    if (DEBUG) dbg(`play pressed: seekTo(${start}) + playVideo, state ${player.getPlayerState()}`);
     player.seekTo(start, true);
     player.playVideo();
     setPlayState('loading');
@@ -943,12 +949,14 @@
     if (!clip.armed) {
       const st = player.getPlayerState();           // 1 playing, 2 paused, 3 buffering, 5 cued
       if (now - clip.launched > 12000) {
+        if (DEBUG) dbg(`no sound after 12s: state ${st}, time ${player.getCurrentTime()}, loaded ${player.getVideoLoadedFraction()}`);
         stopClip();
         showNotice('הנגן לא הצליח להתחיל להשמיע. נסו לרענן את העמוד.');
       } else if (!clip.playing) {
         if (st === 1 && now - clip.launched > 250) {
           notePlaying(now);                         // the PLAYING event was missed
         } else if ((st === 2 || st === 5 || st === -1) && now - clip.launched > 1500 && now - clip.nudgedAt > 1500) {
+          dbg(`nudge: playVideo again, state ${st}, ${Math.round(now - clip.launched)}ms after click`);
           clip.nudgedAt = now; player.playVideo();
         }
       } else {
@@ -987,11 +995,14 @@
     setPlayState('idle');
   }
 
+  const STATE_NAMES = { '-1': 'unstarted', 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering', 5: 'cued' };
   const YT_ERRORS = { 2: 'מזהה סרטון לא תקין', 5: 'שגיאת נגן', 100: 'הסרטון הוסר או פרטי', 101: 'הבעלים חסם הטמעה', 150: 'הבעלים חסם הטמעה', 153: 'הנגן לא קיבל מקור (Referer)' };
 
   function buildPlayer() {
+    dbg(`YouTube API loaded at ${sinceOpen()}ms`);
     const holder = document.createElement('div');
     $('playerWrap').appendChild(holder);
+    if (SHOW_PLAYER) $('playerWrap').classList.add('debug-shown');
     const vars = { playsinline: 1, rel: 0, modestbranding: 1, controls: 1, disablekb: 1, start: Math.floor(answer.start || 0) };   // whole seconds only; startClip seeks to the exact point
     if (/^https?:$/.test(location.protocol)) vars.origin = location.origin;
     playerReady = false;
@@ -1000,15 +1011,21 @@
       events: {
         onReady: () => {
           if (me !== player) return;
+          dbg(`player ready at ${sinceOpen()}ms`);
           playerReady = true;
           const job = pending; pending = null;
           if (job === 'clip') startClip();
           else if (job === 'full') playFull();
           else setPlayState('idle');
         },
-        onStateChange: (e) => { if (me === player) onPlayerState(e.data); },
+        onStateChange: (e) => {
+          if (me !== player) return;
+          if (DEBUG) dbg(`state ${e.data} ${STATE_NAMES[e.data] || ''}` + (clip ? `, ${Math.round(performance.now() - clip.launched)}ms after click` : ''));
+          onPlayerState(e.data);
+        },
         onError: (e) => {
           if (me !== player) return;
+          dbg(`error ${e.data}`);
           pending = null;
           track('player_error', { day: dayNo, code: e.data });
           stopClip();
