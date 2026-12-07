@@ -697,9 +697,11 @@
     dbgEl.scrollTop = dbgEl.scrollHeight;
   }
   const SHOW_PLAYER = DEBUG && params.has('show');  // ?debug&show: the YouTube player on screen during the game, to see what it shows
+  // ?yt=nocookie: YouTube's privacy-enhanced player, on trial for Safari on iPhone, where the regular one often loads nothing
+  const YT_HOST = params.get('yt') === 'nocookie' ? 'https://www.youtube-nocookie.com' : null;
   const sinceOpen = () => Math.round(performance.now());
   dbg(navigator.userAgent);
-  dbg(`iOS ${IS_IOS}, iOS Safari ${IS_IOS_SAFARI}, START_LAG ${START_LAG}, player ${SHOW_PLAYER ? 'shown' : 'off screen'}`);
+  dbg(`iOS ${IS_IOS}, iOS Safari ${IS_IOS_SAFARI}, START_LAG ${START_LAG}, player ${SHOW_PLAYER ? 'shown' : 'off screen'}, host ${YT_HOST || 'youtube.com'}`);
   const previewMode = params.has('preview');        // ?preview&day=5 looks at any day, later ones too, and saves nothing
   const dayNumberOf = (d) => Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - EPOCH) / 86400000) + 1;
   const today = dayNumberOf(new Date());
@@ -1007,7 +1009,7 @@
     if (/^https?:$/.test(location.protocol)) vars.origin = location.origin;
     playerReady = false;
     const me = player = new YT.Player(holder, {
-      width: '100%', height: '100%', videoId: answer.id, playerVars: vars,
+      width: '100%', height: '100%', videoId: answer.id, playerVars: vars, ...(YT_HOST && { host: YT_HOST }),
       events: {
         onReady: () => {
           if (me !== player) return;
